@@ -28,7 +28,7 @@
 ---
 
 ## ✨ 立刻上手
-1. 直接双击 `index.html` 即可运行（或拖到浏览器）。  
+1. 访问🔗：https://jianan-huang0609.github.io/Vibe_Coding_ToDo/
 2. 在 **项目参数** 卡片里填：  
    - 项目名称 / 概念一句话  
    - 开始日期 & 周期（周）  
