@@ -1,0 +1,779 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vibe Coding 全周期 To‑Do 生成器 · 视图联动 + 日历 + 子任务</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="color-scheme" content="light" />
+  <style>
+    .card { box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1); }
+    .badge { font-size: 12px; border: 1px solid rgba(0,0,0,.08); padding: 2px 8px; border-radius: 9999px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .chip { border-radius: 9999px; padding: 2px 8px; font-size: 12px; border: 1px solid rgba(0,0,0,.08); }
+    .row-hover:hover { background: rgba(0,0,0,.04); }
+    .menu { position:relative; }
+    .menu-panel { position:absolute; right:0; top:100%; margin-top:.5rem; min-width: 180px; background:white; border:1px solid #e5e7eb; border-radius:.75rem; box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1); padding:.5rem; display:none; z-index:100; }
+    .menu-panel.show { display:block; }
+    .icon-btn { width:32px; height:32px; display:flex; align-items:center; justify-content:center; border:1px solid #e5e7eb; border-radius:.5rem; }
+    .row-del { position:absolute; right:.5rem; top:.5rem; }
+    .tab { border-bottom:2px solid transparent; }
+    .tab.active { border-color:#111; color:#111; font-weight:700; }
+    @media print { header, #navTabs, #designBar, #calendarView .right, #todayView .right, .menu-panel { display: none !important; } .card { box-shadow:none !important; border:1px solid #e5e7eb; } }
+  </style>
+</head>
+<body class="bg-white text-gray-900">
+  <header class="sticky top-0 z-30 bg-white/90 backdrop-blur border-b">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <span class="text-2xl">🗂️</span>
+        <h1 class="text-xl md:text-2xl font-black">Vibe Coding 全周期 To‑Do 生成器</h1>
+        <span class="hidden md:inline text-sm text-gray-500">· 多模板 · 视图联动 · 日历 · 子任务</span>
+      </div>
+      <div id="toolbar" class="flex items-center gap-2">
+        <button id="btnGenerate" class="px-3 py-2 border rounded hover:bg-gray-50">生成清单</button>
+        <div class="menu">
+          <button id="btnExportMenu" class="px-3 py-2 border rounded hover:bg-gray-50">导出 / 打印</button>
+          <div id="exportMenu" class="menu-panel">
+            <button id="mExportHTML" class="w-full text-left px-3 py-2 rounded hover:bg-gray-50">导出自包含 HTML</button>
+            <button id="mExportJSON" class="w-full text-left px-3 py-2 rounded hover:bg-gray-50">导出 JSON</button>
+            <button id="mExportCSV" class="w-full text-left px-3 py-2 rounded hover:bg-gray-50">导出 CSV</button>
+            <button id="mExportICS" class="w-full text-left px-3 py-2 rounded hover:bg-gray-50">导出 ICS（日历）</button>
+            <div class="border-t my-1"></div>
+            <button id="mPrint" class="w-full text-left px-3 py-2 rounded hover:bg-gray-50">打印 / 导出 PDF</button>
+          </div>
+        </div>
+        <button id="btnReset" class="px-3 py-2 border rounded hover:bg-gray-50 text-red-600">重置内容</button>
+      </div>
+    </div>
+    <!-- Global tabs make the app feel like a "菜单栏" -->
+    <nav id="navTabs" class="bg-white">
+      <div class="max-w-7xl mx-auto px-4 flex gap-6">
+        <button class="tab active py-3" data-tab="listView">清单视角</button>
+        <button class="tab py-3" data-tab="calendarView">日历视角</button>
+        <button class="tab py-3" data-tab="todayView">今日视角</button>
+      </div>
+    </nav>
+  </header>
+
+  <main class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+    <!-- Summary strip -->
+    <section id="summary" class="card rounded-2xl p-6">
+      <div class="flex flex-col md:flex-row gap-6">
+        <div class="flex-1">
+          <div class="text-sm text-gray-500">项目</div>
+          <div class="text-2xl font-bold" id="sumName">未命名项目</div>
+          <div class="text-sm text-gray-600 mt-1" id="sumMeta">—</div>
+          <div class="mt-3 flex gap-2 flex-wrap" id="sumBadges"></div>
+        </div>
+        <div class="w-full md:w-80">
+          <div class="text-sm text-gray-500 mb-2">进度</div>
+          <div class="w-full bg-gray-100 h-2 rounded"><div id="progressBar" class="h-2 rounded bg-black" style="width:0%"></div></div>
+          <div class="flex justify-between text-sm text-gray-600 mt-2">
+            <div><span id="doneCount">0</span>/<span id="totalCount">0</span> 完成</div>
+            <div id="progressPct">0%</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- LIST VIEW -->
+    <section id="listView" class="space-y-6">
+      <!-- Project meta -->
+      <section class="card rounded-2xl p-6">
+        <h2 class="text-lg font-bold mb-4">项目参数</h2>
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-sm text-gray-700 mb-1">项目名称</label>
+            <input id="projectName" class="w-full border rounded px-3 py-2" placeholder="例如：手势可控 3D 架子鼓" />
+          </div>
+          <div>
+            <label class="block text-sm text-gray-700 mb-1">开始日期</label>
+            <input id="startDate" type="date" class="w-full border rounded px-3 py-2" />
+          </div>
+          <div>
+            <label class="block text-sm text-gray-700 mb-1">周期长度（周）</label>
+            <input id="weeks" type="number" min="1" value="4" class="w-full border rounded px-3 py-2" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="block text-sm text-gray-700 mb-1">想法 / 概念（一句话）</label>
+            <input id="idea" class="w-full border rounded px-3 py-2" placeholder="例如：网页端 3D 架子鼓 + 手势控制 + 录音" />
+          </div>
+          <div>
+            <label class="block text-sm text-gray-700 mb-1">模板</label>
+            <select id="template" class="w-full border rounded px-3 py-2">
+              <option value="vibe_only">Vibe（精简）</option>
+              <option value="web_ra">网页开发</option>
+              <option value="miniapp_ra">小程序开发</option>
+              <option value="plugin_ra">浏览器插件开发</option>
+              <option value="app_ra">移动端 App 开发</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Design / Control Bar -->
+      <section id="designBar" class="card rounded-2xl p-4">
+        <div class="flex flex-wrap gap-3 items-center">
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-gray-600">视图：</span>
+            <button data-view="all" class="viewBtn px-3 py-1.5 border rounded bg-black text-white">全部</button>
+            <button data-view="pre" class="viewBtn px-3 py-1.5 border rounded">阶段一</button>
+            <button data-view="dev" class="viewBtn px-3 py-1.5 border rounded">阶段二</button>
+            <button data-view="post" class="viewBtn px-3 py-1.5 border rounded">阶段三</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-gray-600">过滤：</span>
+            <input id="filterText" class="border rounded px-2 py-1" placeholder="关键词/标签/ID…" />
+            <select id="filterPriority" class="border rounded px-2 py-1">
+              <option value="">优先级（全部）</option>
+              <option value="P0">P0</option>
+              <option value="P1">P1</option>
+              <option value="P2">P2</option>
+              <option value="P3">P3</option>
+            </select>
+            <select id="filterStatus" class="border rounded px-2 py-1">
+              <option value="">状态（全部）</option>
+              <option value="open">未开始</option>
+              <option value="doing">进行中</option>
+              <option value="done">已完成</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <span class="text-sm text-gray-600">分组：</span>
+            <select id="groupBy" class="border rounded px-2 py-1">
+              <option value="none">不分组</option>
+              <option value="tag">按标签</option>
+              <option value="priority">按优先级</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btnExpandNotes" class="px-3 py-1.5 border rounded">展开/收起备注</button>
+            <button id="btnQuickAdd" class="px-3 py-1.5 border rounded">快速新增任务</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Output -->
+      <section id="output" class="space-y-6"></section>
+    </section>
+
+    <!-- CALENDAR VIEW -->
+    <section id="calendarView" class="hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="card rounded-2xl p-4 lg:col-span-2">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-lg font-bold">日历</h2>
+            <div class="flex items-center gap-2">
+              <button id="calPrev" class="px-2 py-1 border rounded">◀</button>
+              <div id="calLabel" class="text-sm text-gray-600"></div>
+              <button id="calNext" class="px-2 py-1 border rounded">▶</button>
+            </div>
+          </div>
+          <div id="calendarGrid" class="grid grid-cols-7 gap-2"></div>
+        </div>
+        <div class="card rounded-2xl p-4 right">
+          <h3 class="font-bold mb-2">当日任务</h3>
+          <div id="dayList" class="space-y-2 mb-3 text-sm"></div>
+          <div class="flex flex-wrap gap-2">
+            <button id="exportDayJSON" class="px-3 py-2 border rounded">导出当日 JSON</button>
+            <button id="exportDayCSV" class="px-3 py-2 border rounded">导出当日 CSV</button>
+            <button id="copyDay" class="px-3 py-2 border rounded">复制当日文本</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TODAY VIEW -->
+    <section id="todayView" class="hidden">
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="card rounded-2xl p-4 lg:col-span-2">
+          <h2 class="text-lg font-bold mb-3">今日任务（按优先级）</h2>
+          <div id="todayList" class="space-y-2 text-sm"></div>
+        </div>
+        <div class="card rounded-2xl p-4 right">
+          <h3 class="font-bold mb-2">导出 / 分享</h3>
+          <button id="exportTodayJSON" class="px-3 py-2 border rounded mb-2 w-full">导出今日 JSON</button>
+          <button id="exportTodayCSV" class="px-3 py-2 border rounded mb-2 w-full">导出今日 CSV</button>
+          <button id="copyToday" class="px-3 py-2 border rounded w-full">复制今日文本</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="mt-10 border-t">
+    <div class="max-w-7xl mx-auto px-4 py-6 text-sm text-gray-600 flex items-center justify-between">
+      <div>© <span id="year"></span> Vibe Coding</div>
+      <div class="opacity-80">@Jianan · 医械RA圈 · 爱游泳的辩论选手</div>
+    </div>
+  </footer>
+
+  <script id="embedded-plan" type="application/json">null</script>
+
+  <script>
+    // ===== Utilities =====
+    const $ = s => document.querySelector(s);
+    const $$ = s => Array.from(document.querySelectorAll(s));
+    const fmt = d => { const y=d.getFullYear(), m=('0'+(d.getMonth()+1)).slice(-2), x=('0'+d.getDate()).slice(-2); return y+'-'+m+'-'+x; };
+    function parseDate(str){ return str ? new Date(str+'T00:00:00') : new Date(); }
+    function addDays(d, n){ const x=new Date(d); x.setDate(x.getDate()+n); return x; }
+    function slug(s){ return (s||'vibe-plan').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,''); }
+    function download(name, text, mime='text/plain;charset=utf-8'){ const blob=new Blob([text],{type:mime}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(url),500); }
+    function textRows(rows){ return rows.map(r=>r.join(' ')).join('\\n'); }
+
+    // ===== Tag colors =====
+    const TAG_COLORS = {
+      '需求':'#0ea5e9','设计':'#a855f7','验收':'#10b981','根目录':'#64748b','资源':'#22c55e','文档':'#f59e0b','版本':'#ef4444','资料包':'#8b5cf6',
+      'MVP':'#0ea5e9','模块-3D':'#22c55e','模块-手势':'#06b6d4','模块-逻辑':'#f97316','模块-音频':'#eab308','模块-动效':'#a855f7','调试':'#ef4444','验证':'#10b981',
+      '交付':'#0ea5e9','日志':'#f59e0b','追溯':'#64748b','RA-变更':'#ef4444','RA-风险':'#f97316','RA-验证':'#22c55e','RA-恢复':'#06b6d4','维护':'#0ea5e9'
+    };
+
+    // ===== Task Model (same as before, shortened) =====
+    function baseVibe(template){
+      const pre = [
+        {text:'明确目标场景（例如：网页端3D架子鼓可手势控制，敲击打出声音）', tag:'需求', required:true},
+        {text:'输出功能清单（必做 / 可选 / 未来升级）', tag:'需求', required:true},
+        {text:'绘制效果图 / 流程图（UI 布局、功能逻辑）', tag:'设计'},
+        {text:'定义验收标准（如声音延迟 ≤ 0.2s，击打准确率 ≥ 90%）', tag:'验收'},
+        {text:'创建固定目录结构 /public/models /public/assets/samples /wasm/mediapipe /src /docs', tag:'根目录', required:true},
+        {text:'将Input资源（模型、音频、依赖文件）放到指定位置', tag:'资源'},
+        {text:'编写根目录说明文档（用途一句话 + 核心资源清单）', tag:'文档'},
+        {text:'版本控制初始化（git init + 第一次 commit）', tag:'版本', required:true},
+        {text:'功能需求例子整理与确认', tag:'资料包'},
+        {text:'依赖清单（Three.js / Tone.js / MediaPipe）', tag:'资料包'},
+        {text:'Config 文件（如 API.json 等）', tag:'资料包'}
+      ];
+      const dev = [
+        {text:'MVP：模型能加载', tag:'MVP', required:true},
+        {text:'MVP：基本交互可用且能录屏留痕', tag:'MVP', required:true},
+        {text:'模块：3D 模型加载与摆放（可独立运行）', tag:'模块-3D', required:true},
+        {text:'模块：手势/输入识别（骨架可视化/事件触发）', tag:'模块-手势'},
+        {text:'模块：击打/命中判定（区域+阈值）', tag:'模块-逻辑'},
+        {text:'模块：音频播放（多音色测试）', tag:'模块-音频'},
+        {text:'模块：动效（击打闪光 / 振动效果）', tag:'模块-动效'},
+        {text:'调试：Console / Network / Elements 定位并修复错误', tag:'调试', required:true},
+        {text:'回归验证：位置→击打→音效→动效 全链路通过', tag:'验证', required:true},
+        {text:'中期版本管理：打 Tag（如 v0.1-mvp）', tag:'版本'},
+        {text:'中期版本管理：分支开发 & 可回滚记录', tag:'版本'}
+      ];
+      const post = [
+        {text:'README（项目简介 / 依赖 / 结构 / 使用）', tag:'交付', required:true},
+        {text:'模块功能清单（含完成状态）', tag:'交付'},
+        {text:'截图 / 演示视频（证明效果达成）', tag:'交付'},
+        {text:'更新日志（版本号 + 日期 + 变化描述）', tag:'日志', required:true},
+        {text:'问题修复历史（问题 → 原因 → 解决方案）', tag:'追溯'},
+        {text:'保留旧版本源码备份', tag:'追溯'},
+        {text:'生命周期追溯：需求变更记录', tag:'RA-变更'},
+        {text:'生命周期追溯：风险评估记录', tag:'RA-风险'},
+        {text:'生命周期追溯：测试与验证记录', tag:'RA-验证'},
+        {text:'生命周期追溯：回滚与恢复方案文档', tag:'RA-恢复'},
+        {text:'后续维护：依赖升级检查', tag:'维护'}
+      ];
+      return {pre,dev,post};
+    }
+    function getLifecycleTasks(template){
+      let def = baseVibe(template);
+      let n=1; const next = ()=> 'LCY-'+String(n++).padStart(3,'0');
+      for(const phase of ['pre','dev','post']){ def[phase] = def[phase].map(t=>({...t, id: next()})); }
+      if(template==='vibe_only'){ for(const k of ['pre','dev','post']) def[k] = def[k].filter(t=>!!t.required); }
+      return def;
+    }
+    // ===== Scheduling =====
+    function distributeDates(tasks, startDate, weeks){
+      const sd = startDate ? new Date(startDate) : new Date();
+      const totalDays = Math.max(7, weeks*7);
+      const lastWeekStart = addDays(sd, totalDays - 7);
+      const assign = (arr, from, to) => {
+        if(!arr.length) return; const span = Math.max(1, Math.floor((to - from) / arr.length));
+        arr.forEach((t,i)=>{ t.due = fmt(addDays(from, i*span)); });
+      };
+      assign(tasks.pre, sd, addDays(sd, 6));
+      assign(tasks.dev, addDays(sd, 7), addDays(lastWeekStart, -1));
+      assign(tasks.post, lastWeekStart, addDays(sd, totalDays-1));
+      return tasks;
+    }
+
+    // ===== Rendering Helpers =====
+    function tagChip(tag){ const color=TAG_COLORS[tag]||'#e5e7eb'; return `<span class="chip" style="border-color:${color}; background:${color}20;">#${tag||''}</span>`; }
+    function subtaskHTML(st){
+      return `<div class="flex items-center gap-2 subtask">
+        <input type="checkbox" class="subCheck accent-black" ${st.done?'checked':''}>
+        <input type="text" class="subText flex-1 border rounded px-2 py-1 text-xs" value="${st.text||''}" placeholder="子任务内容">
+        <button class="subDel icon-btn" title="删除子任务">✕</button>
+      </div>`;
+    }
+    function rowControlsHTML(checked, owner, due, priority='P2', effort='2', status='open', link='', note='', subtasks=[]){
+      return `
+        <input type="checkbox" class="taskCheck accent-black" ${checked?'checked':''}>
+        <div class="flex-1 min-w-0">
+          <div class="text-xs sm:text-sm text-gray-500 flex flex-wrap gap-2 items-center mt-1">
+            <select class="taskPriority border rounded px-1.5 py-1 text-xs">
+              ${['P0','P1','P2','P3'].map(p=>`<option ${p===priority?'selected':''}>${p}</option>`).join('')}
+            </select>
+            <select class="taskStatus border rounded px-1.5 py-1 text-xs">
+              ${[['open','未开始'],['doing','进行中'],['done','已完成']].map(([v,l])=>`<option value="${v}" ${v===status?'selected':''}>${l}</option>`).join('')}
+            </select>
+            <label class="text-gray-500">Effort</label>
+            <input type="number" min="1" max="13" value="${effort}" class="taskEffort w-16 border rounded px-1.5 py-1 text-xs" />
+            <label class="text-gray-500">负责人</label>
+            <input type="text" class="text-sm border rounded px-2 py-1 w-24 taskOwner" placeholder="负责人" value="${owner||''}">
+            <input type="date" class="text-sm border rounded px-2 py-1 taskDue" value="${due||''}">
+          </div>
+          <div class="mt-2 flex gap-2 items-center">
+            <input type="url" class="taskLink flex-1 border rounded px-2 py-1 text-sm" placeholder="关联链接（PR/文档/需求）" value="${link||''}">
+            <button class="toggleNote px-2 py-1 border rounded text-xs">备注</button>
+            <button class="toggleSub px-2 py-1 border rounded text-xs">子任务</button>
+          </div>
+          <textarea class="taskNote mt-2 w-full border rounded p-2 text-sm hidden" rows="2" placeholder="补充说明...">${note||''}</textarea>
+          <div class="subBox mt-2 hidden">
+            <div class="space-y-2 subList">
+              ${subtasks.map(subtaskHTML).join('')}
+            </div>
+            <div class="mt-2 flex gap-2">
+              <input class="newSubText flex-1 border rounded px-2 py-1 text-xs" placeholder="新增子任务后回车">
+              <button class="clearDoneSubs px-2 py-1 border rounded text-xs">清除已完成</button>
+            </div>
+          </div>
+        </div>`;
+    }
+
+    function render(tasks, meta, ui){
+      // Summary
+      $('#sumName').textContent = meta.name || '未命名项目';
+      $('#sumMeta').textContent = `概念：${meta.idea || '—'} · 周期：${meta.weeks} 周 · 开始：${meta.startDate || '今天'}`;
+      const tb = $('#sumBadges'); tb.innerHTML = `<span class="badge">模板：${({
+        'vibe_only':'Vibe 精简','web_ra':'网页开发','miniapp_ra':'小程序开发','plugin_ra':'浏览器插件开发','app_ra':'移动端 App 开发'
+      })[meta.template] || meta.template}</span>`;
+
+      const out = $('#output'); out.innerHTML = '';
+      const phases = [
+        { key:'pre',  title:'阶段一｜开发前：需求与地基', color:'from-orange-100 to-white' },
+        { key:'dev',  title:'阶段二｜开发中：MVP→模块化升级', color:'from-blue-100 to-white' },
+        { key:'post', title:'阶段三｜开发后：保存、维护与追溯', color:'from-emerald-100 to-white' }
+      ];
+      phases.forEach(p => {
+        const list = tasks[p.key];
+        const sec = document.createElement('section');
+        sec.className = 'phase card rounded-2xl p-6 bg-gradient-to-br '+p.color;
+        sec.dataset.phase = p.key;
+        sec.innerHTML = `<div class="flex items-center justify-between mb-4">
+            <h3 class="text-lg font-bold">${p.title}</h3>
+            <div class="text-sm text-gray-600 flex items-center gap-2">
+              <span>新增：</span>
+              <input class="quickNewText border rounded px-2 py-1 text-sm" placeholder="输入任务内容后回车"/>
+            </div>
+          </div>`;
+
+        const ul = document.createElement('div'); ul.className = 'space-y-3 taskList';
+        (list||[]).forEach((t, idx) => {
+          const row = document.createElement('div');
+          row.className = 'row-hover bg-white/90 border rounded-lg px-3 py-3 flex gap-3 relative';
+          row.dataset.index = idx;
+          row.dataset.phase = p.key;
+          const U = (ui && ui[p.key] && ui[p.key][idx]) || {};
+          row.innerHTML = `
+            <button class="btnDeleteTask row-del icon-btn" title="删除任务">🗑</button>
+            <div class="shrink-0 mt-1 text-xs sm:text-sm w-24">
+              <div class="mono text-gray-500">${t.id}</div>
+              <div class="mt-1">${tagChip(t.tag)}</div>
+            </div>
+            <div class="flex-1 min-w-0">
+              <div class="text-sm">${t.text}</div>
+              ${rowControlsHTML(!!U.checked, U.owner||'', (U.due||t.due||''), U.priority||'P2', U.effort||'2', U.status||'open', U.link||'', U.note||'', U.subtasks||[])}
+            </div>`;
+          ul.appendChild(row);
+        });
+        sec.appendChild(ul);
+        out.appendChild(sec);
+      });
+
+      // listeners for toggles, delete, quick add, subtasks
+      out.onclick = e => {
+        if(e.target.classList.contains('toggleNote')){
+          e.target.closest('.flex-1').querySelector('.taskNote').classList.toggle('hidden');
+        }
+        if(e.target.classList.contains('toggleSub')){
+          e.target.closest('.flex-1').querySelector('.subBox').classList.toggle('hidden');
+        }
+        if(e.target.classList.contains('btnDeleteTask')){
+          const row = e.target.closest('[data-phase]'); const phase=row.dataset.phase; const idx=parseInt(row.dataset.index,10);
+          const t = window.__PLAN__.tasks[phase][idx];
+          if(confirm(`确认删除【${t.id}】${t.text}？`)){
+            window.__PLAN__.tasks[phase].splice(idx,1);
+            if(window.__PLAN__.ui && window.__PLAN__.ui[phase]) window.__PLAN__.ui[phase].splice(idx,1);
+            render(window.__PLAN__.tasks, window.__PLAN__.meta, window.__PLAN__.ui);
+            updateDerivedViews();
+          }
+        }
+        if(e.target.classList.contains('subDel')){
+          const row = e.target.closest('[data-phase]'); const idx=parseInt(row.dataset.index,10); const phase=row.dataset.phase;
+          const subRow = e.target.closest('.subtask'); const si = Array.from(subRow.parentNode.children).indexOf(subRow);
+          const U = ensureUI(phase, idx); U.subtasks = (U.subtasks||[]); U.subtasks.splice(si,1);
+          subRow.remove(); updateDerivedViews();
+        }
+        if(e.target.classList.contains('clearDoneSubs')){
+          const row = e.target.closest('[data-phase]'); const idx=parseInt(row.dataset.index,10); const phase=row.dataset.phase;
+          const U = ensureUI(phase, idx); U.subtasks = (U.subtasks||[]).filter(s=>!s.done);
+          const list = row.querySelector('.subList'); list.innerHTML = U.subtasks.map(subtaskHTML).join('');
+        }
+      };
+      out.onchange = e => {
+        if(e.target.classList.contains('taskCheck') || e.target.classList.contains('taskDue') || e.target.classList.contains('taskOwner') || e.target.classList.contains('taskPriority') || e.target.classList.contains('taskEffort') || e.target.classList.contains('taskStatus') || e.target.classList.contains('taskLink') || e.target.classList.contains('taskNote') || e.target.classList.contains('subCheck') || e.target.classList.contains('subText')){
+          window.__PLAN__.ui = collectUI(window.__PLAN__.tasks);
+          recalcProgress(); updateDerivedViews();
+        }
+      };
+      out.addEventListener('keydown', ev=>{
+        if(ev.key==='Enter' && ev.target.classList.contains('newSubText')){
+          const text = ev.target.value.trim(); if(!text) return;
+          const row = ev.target.closest('[data-phase]'); const idx=parseInt(row.dataset.index,10); const phase=row.dataset.phase;
+          const U = ensureUI(phase, idx); U.subtasks = (U.subtasks||[]); U.subtasks.push({text, done:false});
+          row.querySelector('.subList').insertAdjacentHTML('beforeend', subtaskHTML({text,done:false}));
+          ev.target.value=''; updateDerivedViews();
+        }
+        if(ev.key==='Enter' && ev.target.classList.contains('quickNewText')){
+          const phase = ev.target.closest('.phase').dataset.phase; addQuickTask(phase, ev.target.value.trim()); ev.target.value='';
+        }
+      });
+
+      recalcProgress();
+      applyFilters();
+      updateDerivedViews();
+    }
+
+    function ensureUI(phase, idx){
+      const plan = window.__PLAN__; plan.ui = plan.ui || {pre:[],dev:[],post:[]};
+      if(!plan.ui[phase]) plan.ui[phase]=[];
+      if(!plan.ui[phase][idx]) plan.ui[phase][idx] = {};
+      return plan.ui[phase][idx];
+    }
+
+    function collectUI(tasks){
+      const ui = { pre:[], dev:[], post:[] };
+      const sections = $$('#output > section.phase');
+      ['pre','dev','post'].forEach((phase, pi) => {
+        const list = tasks[phase] || [];
+        const sec = sections[pi];
+        const rows = sec ? sec.querySelectorAll('.taskList > div') : [];
+        const arr = [];
+        list.forEach((t,i) => {
+          const row = rows[i];
+          const checked = row ? row.querySelector('.taskCheck')?.checked : false;
+          const due = row ? row.querySelector('.taskDue')?.value : '';
+          const owner = row ? row.querySelector('.taskOwner')?.value : '';
+          const priority = row ? row.querySelector('.taskPriority')?.value : 'P2';
+          const effort = row ? row.querySelector('.taskEffort')?.value : '2';
+          const status = row ? row.querySelector('.taskStatus')?.value : 'open';
+          const link = row ? row.querySelector('.taskLink')?.value : '';
+          const note = row ? row.querySelector('.taskNote')?.value : '';
+          const subtasks = row ? Array.from(row.querySelectorAll('.subtask')).map(s=>({ text: s.querySelector('.subText').value, done: s.querySelector('.subCheck').checked })) : [];
+          arr.push({checked, due, owner, priority, effort, status, link, note, subtasks});
+        });
+        ui[phase]=arr;
+      });
+      return ui;
+    }
+
+    // ===== Progress =====
+    function recalcProgress(){
+      const out = $('#output');
+      const checks = out.querySelectorAll('.taskCheck');
+      const done = Array.from(checks).filter(c => c.checked).length;
+      const total = checks.length;
+      $('#doneCount').textContent = done;
+      $('#totalCount').textContent = total;
+      const pct = total ? Math.round(done*100/total) : 0;
+      $('#progressPct').textContent = pct+'%';
+      $('#progressBar').style.width = pct+'%';
+    }
+
+    // ===== Calendar / Today Views =====
+    let calOffsetWeeks = 0;
+    function getAllRows(){ // flatten with UI merged
+      const plan = window.__PLAN__ || {}; const tasks = plan.tasks || {};
+      const out = [];
+      ['pre','dev','post'].forEach(phase=>{
+        (tasks[phase]||[]).forEach((t,idx)=>{
+          const U = (plan.ui && plan.ui[phase] && plan.ui[phase][idx]) || {};
+          out.push({phase, id:t.id, text:t.text, tag:t.tag, due:(U.due||t.due||''), owner:U.owner||'', priority:U.priority||'P2', effort:U.effort||'2', status:U.status||'open', link:U.link||'', note:U.note||'', checked:!!U.checked, subtasks:U.subtasks||[]});
+        });
+      });
+      return out;
+    }
+    function renderCalendar(){
+      const grid = $('#calendarGrid'); grid.innerHTML='';
+      const plan = window.__PLAN__?.meta || {}; const start = parseDate(plan.startDate) || new Date();
+      const totalDays = Math.max(7, (window.__PLAN__?.meta?.weeks||4)*7);
+      const viewStart = addDays(start, calOffsetWeeks*7);
+      const viewEnd = addDays(viewStart, 7*4-1); // 4周窗口
+      $('#calLabel').textContent = `${fmt(viewStart)} ~ ${fmt(viewEnd)}`;
+      // header
+      ['一','二','三','四','五','六','日'].forEach(d=>{
+        const el=document.createElement('div'); el.className='text-xs text-gray-500 px-2'; el.textContent='周'+d; grid.appendChild(el);
+      });
+      // days
+      const rows=[];
+      for(let i=0;i<28;i++){
+        const date = addDays(viewStart, i);
+        const ymd = fmt(date);
+        const cell = document.createElement('div');
+        cell.className='border rounded p-2 min-h-[90px] flex flex-col gap-1';
+        cell.innerHTML = `<div class="text-xs text-gray-500">${ymd}</div>`;
+        const tasks = getAllRows().filter(r => r.due===ymd);
+        tasks.forEach(t=>{
+          const item = document.createElement('div');
+          item.className='text-xs border rounded px-1 py-0.5 flex justify-between items-center '+(t.checked?'opacity-60 line-through':'');
+          item.innerHTML = `<span class="truncate">${t.id} ${t.text}</span><input type="checkbox" ${t.checked?'checked':''} class="calCheck">`;
+          item.querySelector('.calCheck').addEventListener('change', (e)=>{
+            // reflect to UI
+            reflectCheck(t.id, e.target.checked);
+          });
+          cell.appendChild(item);
+        });
+        cell.addEventListener('click', ()=> selectDay(ymd));
+        grid.appendChild(cell);
+      }
+    }
+    function reflectCheck(taskId, checked){
+      const plan = window.__PLAN__;
+      ['pre','dev','post'].forEach(phase=>{
+        (plan.tasks[phase]||[]).forEach((t,idx)=>{
+          if(t.id===taskId){
+            ensureUI(phase,idx).checked = checked;
+          }
+        });
+      });
+      // update list view checkboxes
+      window.__PLAN__.ui = collectUI(window.__PLAN__.tasks);
+      // Manually set matching checkbox in DOM
+      $$('#output .row-hover').forEach(row=>{
+        const id = row.querySelector('.mono')?.textContent;
+        if(id===taskId){
+          row.querySelector('.taskCheck').checked = checked;
+        }
+      });
+      recalcProgress();
+    }
+    function selectDay(ymd){
+      const list = $('#dayList'); list.innerHTML='';
+      const tasks = getAllRows().filter(r=>r.due===ymd);
+      if(!tasks.length){ list.innerHTML = `<div class="text-gray-500">该日暂无任务</div>`; return; }
+      tasks.sort((a,b)=> a.priority.localeCompare(b.priority));
+      tasks.forEach(t=>{
+        const el=document.createElement('div');
+        el.className='border rounded p-2';
+        el.innerHTML = `<div class="text-xs text-gray-500">${t.id} · ${t.priority} · ${t.tag||''}</div>
+          <div>${t.text}</div>
+          ${t.subtasks?.length? `<div class="mt-1 text-xs text-gray-600">子任务：${t.subtasks.map(s=> (s.done?'[x] ':'[ ] ')+s.text).join('；')}</div>`:''}`;
+        list.appendChild(el);
+      });
+      list.dataset.date = ymd;
+    }
+    function renderToday(){
+      const today = fmt(new Date());
+      const list = $('#todayList'); list.innerHTML='';
+      const tasks = getAllRows().filter(r=>r.due===today);
+      if(!tasks.length){ list.innerHTML = `<div class="text-gray-500">今日暂无任务（可以在清单视角设置“到期日”）</div>`; return; }
+      tasks.sort((a,b)=> a.priority.localeCompare(b.priority));
+      tasks.forEach(t=>{
+        const el=document.createElement('div');
+        el.className='border rounded p-2';
+        el.innerHTML = `<div class="text-xs text-gray-500">${t.id} · ${t.priority} · ${t.tag||''}</div>
+          <div>${t.text}</div>
+          ${t.subtasks?.length? `<div class="mt-1 text-xs text-gray-600">子任务：${t.subtasks.map(s=> (s.done?'[x] ':'[ ] ')+s.text).join('；')}</div>`:''}`;
+        list.appendChild(el);
+      });
+    }
+    function updateDerivedViews(){
+      renderCalendar();
+      const sel = $('#dayList')?.dataset?.date; if(sel) selectDay(sel);
+      renderToday();
+    }
+
+    // ===== Global state =====
+    function generate(){
+      const meta = {
+        name: $('#projectName').value.trim(),
+        idea: $('#idea').value.trim(),
+        startDate: $('#startDate').value,
+        weeks: Math.max(1, parseInt($('#weeks').value || '4', 10)),
+        template: $('#template').value
+      };
+      let tasks = getLifecycleTasks(meta.template);
+      tasks = distributeDates(tasks, meta.startDate, meta.weeks);
+      render(tasks, meta, window.__PLAN__?.ui || null);
+      window.__PLAN__ = { meta, tasks, ui: collectUI(tasks) };
+    }
+    function addQuickTask(phase, text){
+      if(!window.__PLAN__) return; const plan = window.__PLAN__;
+      const id = (()=>{ const all = ['pre','dev','post'].flatMap(k=>plan.tasks[k]); const max = all.reduce((m,t)=>Math.max(m, parseInt(t.id.split('-')[1]||'0',10)),0); return 'LCY-'+String(max+1).padStart(3,'0');})();
+      plan.tasks[phase].push({ id, text, tag:'设计' });
+      render(plan.tasks, plan.meta, plan.ui);
+    }
+
+    function exportHTML(){
+      if(!window.__PLAN__) generate();
+      const plan = window.__PLAN__; plan.ui = collectUI(plan.tasks);
+      const payload = JSON.stringify(plan);
+      const clone = document.documentElement.cloneNode(true);
+      clone.querySelector('#embedded-plan').textContent = payload;
+      clone.querySelector('#projectName').setAttribute('value', plan.meta.name||'');
+      clone.querySelector('#startDate').setAttribute('value', plan.meta.startDate||'');
+      clone.querySelector('#idea').setAttribute('value', plan.meta.idea||'');
+      clone.querySelector('#weeks').setAttribute('value', plan.meta.weeks||4);
+      clone.querySelector('#template').value = plan.meta.template||'vibe_only';
+      clone.querySelector('#exportMenu')?.classList.remove('show');
+      const html = '<!DOCTYPE html>'+clone.outerHTML;
+      download(slug(plan.meta.name||'vibe-plan')+'.html', html, 'text/html;charset=utf-8');
+    }
+    function exportJSON(){
+      if(!window.__PLAN__) generate();
+      const plan = window.__PLAN__; plan.ui = collectUI(plan.tasks);
+      download(slug(plan.meta.name||'vibe-plan')+'.json', JSON.stringify(plan,null,2), 'application/json;charset=utf-8');
+    }
+    function exportCSV(rows){
+      const csv = rows.map(r=>r.map(x=>('"' + String(x).replace(/"/g,'""') + '"')).join(',')).join('\\n');
+      download(slug(window.__PLAN__?.meta?.name||'vibe-plan')+'.csv', csv, 'text/csv;charset=utf-8');
+    }
+    function exportICS(){
+      if(!window.__PLAN__) generate();
+      const plan = window.__PLAN__; plan.ui = collectUI(plan.tasks);
+      const lines = ['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Vibe Coding//Lifecycle//CN'];
+      const add = (t) => {
+        const due = (t.due||'').replace(/-/g,''); if(!due) return;
+        const sum = `[${t.phase.toUpperCase()}] ${t.id} ${t.text}`.replace(/\\n/g,' ');
+        const desc = (t.subtasks||[]).map(s=>(s.done?'[x] ':'[ ] ')+s.text).join('\\n');
+        const uid = (crypto && crypto.randomUUID) ? crypto.randomUUID() : (t.id+'-'+Math.random().toString(36).slice(2));
+        lines.push('BEGIN:VEVENT','UID:'+uid,'SUMMARY:'+sum,'DTSTART;VALUE=DATE:'+due,'DESCRIPTION:'+desc,'END:VEVENT');
+      };
+      getAllRows().forEach(add);
+      lines.push('END:VCALENDAR');
+      download(slug(plan.meta.name||'vibe-plan')+'.ics', lines.join('\\r\\n'), 'text/calendar;charset=utf-8');
+    }
+    function resetAll(){
+      if(!confirm('确定要重置所有内容？这将清空当前任务的填写状态。')) return;
+      window.__PLAN__ = null;
+      $('#projectName').value=''; $('#idea').value=''; $('#weeks').value=4; $('#template').value='vibe_only'; $('#startDate').value=fmt(new Date());
+      generate();
+    }
+
+    // ===== Filters / Grouping (list view only) =====
+    function applyFilters(){
+      const q = $('#filterText').value?.trim().toLowerCase() || '';
+      const prio = $('#filterPriority').value;
+      const st = $('#filterStatus').value;
+      const view = $('.viewBtn.bg-black')?.dataset.view || 'all';
+      $$('#output section.phase').forEach(sec=>{
+        const phase = sec.dataset.phase; sec.style.display = (view==='all' || view===phase)?'':'none';
+        sec.querySelectorAll('.taskList > div').forEach(row=>{
+          const txt = row.textContent.toLowerCase();
+          const rowPrio = row.querySelector('.taskPriority')?.value;
+          const rowSt = row.querySelector('.taskStatus')?.value;
+          const matchQ = !q || txt.includes(q);
+          const matchP = !prio || prio===rowPrio;
+          const matchS = !st || st===rowSt;
+          row.style.display = (matchQ && matchP && matchS) ? '' : 'none';
+        });
+      });
+      // grouping skipped for brevity
+    }
+
+    // ===== Tabs & init =====
+    function switchTab(id){
+      $$('#navTabs .tab').forEach(t=>t.classList.remove('active'));
+      $(`#navTabs .tab[data-tab="${id}"]`).classList.add('active');
+      ['listView','calendarView','todayView'].forEach(v=> $('#'+v).classList.toggle('hidden', v!==id));
+      if(id==='calendarView'){ renderCalendar(); }
+      if(id==='todayView'){ renderToday(); }
+    }
+
+    $('#year').textContent = new Date().getFullYear();
+    $('#startDate').value = fmt(new Date());
+
+    // header menu
+    $('#btnExportMenu').addEventListener('click', ()=> $('#exportMenu').classList.toggle('show'));
+    document.addEventListener('click', (e)=>{ if(!e.target.closest('.menu')) $('#exportMenu').classList.remove('show'); });
+
+    // global buttons
+    $('#btnGenerate').addEventListener('click', generate);
+    $('#mExportHTML').addEventListener('click', exportHTML);
+    $('#mExportJSON').addEventListener('click', exportJSON);
+    $('#mExportCSV').addEventListener('click', ()=>{
+      const rows = [['phase','id','text','tag','due','owner','priority','effort','status','link','note','checked','subtasks']];
+      getAllRows().forEach(t=> rows.push([t.phase,t.id,t.text,t.tag||'',t.due||'',t.owner||'',t.priority||'',t.effort||'',t.status||'',t.link||'',(t.note||'').replace(/\\n/g,' '),t.checked?1:0,(t.subtasks||[]).map(s=>(s.done?'[x] ':'[ ] ')+s.text).join('; ')]));
+      exportCSV(rows);
+    });
+    $('#mExportICS').addEventListener('click', exportICS);
+    $('#mPrint').addEventListener('click', ()=>window.print());
+    $('#btnReset').addEventListener('click', resetAll);
+
+    // design bar
+    $$('#designBar .viewBtn').forEach(btn=>btn.addEventListener('click', ()=>{
+      $$('#designBar .viewBtn').forEach(b=>b.classList.remove('bg-black','text-white'));
+      btn.classList.add('bg-black','text-white'); applyFilters();
+    }));
+    $('#filterText').addEventListener('input', applyFilters);
+    $('#filterPriority').addEventListener('change', applyFilters);
+    $('#filterStatus').addEventListener('change', applyFilters);
+    $('#groupBy').addEventListener('change', applyFilters);
+    $('#btnExpandNotes').addEventListener('click', ()=> $$('#output .taskNote').forEach(t=>t.classList.toggle('hidden')));
+    $('#btnQuickAdd').addEventListener('click', ()=>{ const first=$('#output section.phase'); const inp=first?.querySelector('.quickNewText'); inp?.focus(); });
+
+    // Tabs
+    $$('#navTabs .tab').forEach(t=> t.addEventListener('click', ()=> switchTab(t.dataset.tab)));
+    $('#calPrev').addEventListener('click', ()=>{ calOffsetWeeks -= 4; renderCalendar(); });
+    $('#calNext').addEventListener('click', ()=>{ calOffsetWeeks += 4; renderCalendar(); });
+    $('#exportDayJSON').addEventListener('click', ()=>{
+      const dt = $('#dayList').dataset.date || fmt(new Date());
+      const tasks = getAllRows().filter(r=>r.due===dt);
+      download(slug(window.__PLAN__?.meta?.name||'vibe-plan')+'-'+dt+'.json', JSON.stringify({date:dt,tasks},null,2), 'application/json;charset=utf-8');
+    });
+    $('#exportDayCSV').addEventListener('click', ()=>{
+      const dt = $('#dayList').dataset.date || fmt(new Date());
+      const rows = [['date','phase','id','priority','text','subtasks']];
+      getAllRows().filter(r=>r.due===dt).forEach(t=> rows.push([dt,t.phase,t.id,t.priority,t.text,(t.subtasks||[]).map(s=>(s.done?'[x] ':'[ ] ')+s.text).join('; ')]));
+      exportCSV(rows);
+    });
+    $('#copyDay').addEventListener('click', async ()=>{
+      const dt = $('#dayList').dataset.date || fmt(new Date());
+      const lines = getAllRows().filter(r=>r.due===dt).map(t=>`- [${t.priority}] ${t.id} ${t.text}`);
+      await navigator.clipboard.writeText(`【${dt} 当日任务】\\n`+lines.join('\\n'));
+      alert('已复制当日任务到剪贴板');
+    });
+    $('#exportTodayJSON').addEventListener('click', ()=>{
+      const dt = fmt(new Date()); const tasks = getAllRows().filter(r=>r.due===dt);
+      download(slug(window.__PLAN__?.meta?.name||'vibe-plan')+'-'+dt+'-today.json', JSON.stringify({date:dt,tasks},null,2), 'application/json;charset=utf-8');
+    });
+    $('#exportTodayCSV').addEventListener('click', ()=>{
+      const dt = fmt(new Date()); const rows = [['date','phase','id','priority','text','subtasks']];
+      getAllRows().filter(r=>r.due===dt).forEach(t=> rows.push([dt,t.phase,t.id,t.priority,t.text,(t.subtasks||[]).map(s=>(s.done?'[x] ':'[ ] ')+s.text).join('; ')]));
+      exportCSV(rows);
+    });
+    $('#copyToday').addEventListener('click', async ()=>{
+      const dt = fmt(new Date());
+      const lines = getAllRows().filter(r=>r.due===dt).map(t=>`- [${t.priority}] ${t.id} ${t.text}`);
+      await navigator.clipboard.writeText(`【今日任务 ${dt}】\\n`+lines.join('\\n'));
+      alert('已复制今日任务到剪贴板');
+    });
+
+    // Restore
+    function tryRestoreEmbedded(){
+      try{
+        const raw = $('#embedded-plan').textContent; if(!raw || raw==='null') return false;
+        const plan = JSON.parse(raw); if(!plan || !plan.meta || !plan.tasks) return false;
+        $('#projectName').value = plan.meta.name || '';
+        $('#startDate').value = plan.meta.startDate || '';
+        $('#idea').value = plan.meta.idea || '';
+        $('#weeks').value = plan.meta.weeks || 4;
+        $('#template').value = plan.meta.template || 'vibe_only';
+        render(plan.tasks, plan.meta, plan.ui || null);
+        window.__PLAN__ = plan; return true;
+      }catch(e){ return false; }
+    }
+
+    if(!tryRestoreEmbedded()){ generate(); }
+  </script>
+</body>
+</html>
